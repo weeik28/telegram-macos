@@ -239,24 +239,20 @@ public final class WindowsInput: PlatformInput {
     }
 
     public func dispatchLocal(_ event: WindowsInputEvent) -> WindowsInputEvent? {
-        lock.lock()
-        let monitors = localOrder.compactMap { localMonitors[$0] }
-        lock.unlock()
-        var current: WindowsInputEvent? = event
-        for monitor in monitors {
-            guard let event = current, event.typeMask & monitor.mask != 0 else { continue }
-            guard let replacement = monitor.handler(event) else { return nil }
-            current = replacement as? WindowsInputEvent
-            if current == nil { return nil }
+        let ids = lock.withLock { localOrder }
+        var current = event
+        for id in ids {
+            guard let monitor = lock.withLock({ localMonitors[id] }), current.typeMask & monitor.mask != 0 else { continue }
+            guard let replacement = monitor.handler(current) as? WindowsInputEvent else { return nil }
+            current = replacement
         }
         return current
     }
 
     public func dispatchGlobal(_ event: WindowsInputEvent) {
-        lock.lock()
-        let monitors = globalOrder.compactMap { globalMonitors[$0] }
-        lock.unlock()
-        for monitor in monitors where event.typeMask & monitor.mask != 0 {
+        let ids = lock.withLock { globalOrder }
+        for id in ids {
+            guard let monitor = lock.withLock({ globalMonitors[id] }), event.typeMask & monitor.mask != 0 else { continue }
             monitor.handler(event)
         }
     }

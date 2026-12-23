@@ -248,6 +248,42 @@ final class WindowsInputTests: XCTestCase {
         withExtendedLifetime(mouseObservation) {}
     }
 
+    func testLocalMonitorCanCancelTheNextMonitorBeforeItSwallowsTheEvent() {
+        let input = WindowsInput(host: FakeHost())
+        var next: PlatformObservation?
+        let first = input.monitorLocal(mask: keyDown) { [mouseDown] event in
+            next?.cancel()
+            return (event as? WindowsInputEvent)?.copy(typeMask: mouseDown)
+        }
+        next = input.monitorLocal(mask: mouseDown) { _ in nil }
+        let last = input.monitorLocal(mask: mouseDown) { ($0 as? WindowsInputEvent)?.copy(keyCode: 42) }
+        let event = WindowsInputEvent(typeMask: keyDown, location: .zero)
+        XCTAssertEqual(input.dispatchLocal(event)?.keyCode, 42)
+        XCTAssertEqual(input.localMonitorCount, 2)
+        withExtendedLifetime((first, last)) {}
+    }
+
+    func testGlobalMonitorReplacementStartsWithTheNextEvent() {
+        let input = WindowsInput(host: FakeHost())
+        var next: PlatformObservation?
+        var replacement: PlatformObservation?
+        var calls: [String] = []
+        let first = input.monitorGlobal(mask: keyDown) { [weak input, keyDown] _ in
+            calls.append("first")
+            next?.cancel()
+            if replacement == nil {
+                replacement = input?.monitorGlobal(mask: keyDown) { _ in calls.append("new") }
+            }
+        }
+        next = input.monitorGlobal(mask: keyDown) { _ in calls.append("old") }
+        let event = WindowsInputEvent(typeMask: keyDown, location: .zero)
+        input.dispatchGlobal(event)
+        XCTAssertEqual(calls, ["first"])
+        input.dispatchGlobal(event)
+        XCTAssertEqual(calls, ["first", "first", "new"])
+        withExtendedLifetime(first) {}
+    }
+
     func testCancellingLocalMonitorCanReleaseGlobalMonitor() {
         let input = WindowsInput(host: FakeHost())
         let local = input.monitorLocal(mask: keyDown) { [global = input.monitorGlobal(mask: keyDown) { _ in }] event in
