@@ -1,18 +1,16 @@
-import XCTest
+import Foundation
 import PickerHitTest
-#if canImport(CoreGraphics)
-import CoreGraphics
-#endif
+import XCTest
 
 final class PickerHitTestTests: XCTestCase {
     private struct Cell {
         let key: String?
-        var frame = CGRect(x: 0, y: 0, width: 20, height: 20)
+        var frame = CGRect(origin: CGPoint(x: 0, y: 0), size: CGSize(width: 20, height: 20))
         var children: [Cell] = []
     }
 
     private func hit(_ cells: [Cell], x: CGFloat = 10, prefix: String? = nil, resolve: (String) -> String? = { $0 }) -> String? {
-        pickerHit(at: CGPoint(x: x, y: 5), visible: CGRect(x: 5, y: 0, width: 25, height: 20),
+        pickerHit(at: CGPoint(x: x, y: 5), visible: CGRect(origin: CGPoint(x: 5, y: 0), size: CGSize(width: 25, height: 20)),
                   root: Cell(key: nil, children: cells), cellPrefix: prefix, mediaKey: \.key,
                   frame: \.frame, children: \.children, resolve: resolve)
     }
@@ -26,14 +24,31 @@ final class PickerHitTestTests: XCTestCase {
     }
 
     func testCellsCoverThePointsTheirRectanglesContain() {
-        let sizes: [CGFloat] = [-15, 0, 15], steps = Array(stride(from: CGFloat(-25), through: 25, by: 5))
-        for rect in sizes.flatMap({ width in sizes.map { CGRect(x: 5, y: -5, width: width, height: $0) } }) + [.null, .infinite] {
-            for point in steps.flatMap({ x in steps.map { CGPoint(x: x, y: $0) } }) {
-                let hit = pickerHit(at: point, visible: rect, root: Cell(key: "cell", frame: rect), cellPrefix: nil,
-                                    mediaKey: \.key, frame: \.frame, children: \.children) { $0 }
-                XCTAssertEqual(hit != nil, rect.contains(point), "\(rect) \(point)")
+        let horizontal: [(CGFloat, Range<CGFloat>)] = [(-15, -10 ..< 5), (0, 5 ..< 5), (15, 5 ..< 20)]
+        let vertical: [(CGFloat, Range<CGFloat>)] = [(-15, -20 ..< -5), (0, -5 ..< -5), (15, -5 ..< 10)]
+        let null = CGRect(origin: CGPoint(x: CGFloat.infinity, y: CGFloat.infinity), size: CGSize())
+        let extent = CGFloat.greatestFiniteMagnitude
+        let infinite = CGRect(origin: CGPoint(x: -extent / 2, y: -extent / 2), size: CGSize(width: extent, height: extent))
+        let steps = Array(stride(from: CGFloat(-25), through: 25, by: 5))
+        let points = steps.flatMap { x in steps.map { CGPoint(x: x, y: $0) } }
+
+        func check(_ rect: CGRect, expected: (CGPoint) -> Bool) {
+            for (visible, frame) in [(rect, rect), (rect, infinite), (infinite, rect)] {
+                for point in points {
+                    let hit = pickerHit(at: point, visible: visible, root: Cell(key: "cell", frame: frame), cellPrefix: nil,
+                                        mediaKey: \.key, frame: \.frame, children: \.children) { $0 }
+                    XCTAssertEqual(hit != nil, expected(point), "\(point) in cell \(frame), viewport \(visible)")
+                }
             }
         }
+
+        for (width, xs) in horizontal {
+            for (height, ys) in vertical {
+                check(CGRect(origin: CGPoint(x: 5, y: -5), size: CGSize(width: width, height: height))) { xs.contains($0.x) && ys.contains($0.y) }
+            }
+        }
+        check(null) { _ in false }
+        check(infinite) { _ in true }
     }
 
     func testFirstResolvedSiblingWinsWithoutSearchingInsideAMatchingCell() {
@@ -49,7 +64,7 @@ final class PickerHitTestTests: XCTestCase {
     }
 
     func testMissedCellPassesToItsChildrenAndLaterSiblings() {
-        let right = CGRect(x: 20, y: 0, width: 10, height: 20)
+        let right = CGRect(origin: CGPoint(x: 20, y: 0), size: CGSize(width: 10, height: 20))
         let missed = Cell(key: "left", children: [Cell(key: "child", frame: right)])
         XCTAssertEqual(hit([missed], x: 25), "child")
         XCTAssertEqual(hit([Cell(key: "left"), Cell(key: "right", frame: right)], x: 25), "right")
