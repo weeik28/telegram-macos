@@ -1,6 +1,6 @@
 import Colors
+import Foundation
 import XCTest
-import AppKit
 @testable import RichTextEditorViews
 @testable import RichTextEditorCore
 
@@ -66,8 +66,7 @@ final class SyntaxHighlightTests: XCTestCase {
         canvas.scheduleSyntaxHighlightPass(); settle()
         XCTAssertEqual(stub.requests.count, 1)
         let box = canvas.boxes[0] as! CodeBlockBox
-        XCTAssertEqual(PlatformColor.attribute(box.layout.attributedString.attribute(.foregroundColor, at: 0, effectiveRange: nil)),
-                       box.mapper.appearance.defaultForeground)
+        XCTAssertEqual(PlatformColor.foreground(in: box.layout.attributedString, at: 0), box.mapper.appearance.defaultForeground)
         canvas.setBlocks([para("p", "x")], width: 320); settle()
         XCTAssertTrue(canvas.syntaxHighlightCache.isEmpty)
 
@@ -80,7 +79,7 @@ final class SyntaxHighlightTests: XCTestCase {
         c2.scheduleSyntaxHighlightPass(); settle()
         XCTAssertEqual(stub2.requests.count, 2)
         stub2.answerAll(with: [RichTextSyntaxToken(range: NSRange(location: 0, length: 3), color: .red)])
-        XCTAssertEqual(PlatformColor.attribute((c2.boxes[0] as! CodeBlockBox).layout.attributedString.attribute(.foregroundColor, at: 0, effectiveRange: nil)), .red)
+        XCTAssertEqual(PlatformColor.foreground(in: (c2.boxes[0] as! CodeBlockBox).layout.attributedString, at: 0), .red)
     }
 
     func test_tokenApplicationIdempotencyRepaintsModelPurityAndStaleRejection() {
@@ -91,8 +90,8 @@ final class SyntaxHighlightTests: XCTestCase {
         let tokens = [RichTextSyntaxToken(range: NSRange(location: 0, length: 3), color: .red)]
         stub.answerAll(with: tokens)
         let box = canvas.boxes[0] as! CodeBlockBox
-        XCTAssertEqual(PlatformColor.attribute(box.layout.attributedString.attribute(.foregroundColor, at: 0, effectiveRange: nil)), .red)
-        XCTAssertNotEqual(PlatformColor.attribute(box.layout.attributedString.attribute(.foregroundColor, at: 5, effectiveRange: nil)), .red)
+        XCTAssertEqual(PlatformColor.foreground(in: box.layout.attributedString, at: 0), .red)
+        XCTAssertNotEqual(PlatformColor.foreground(in: box.layout.attributedString, at: 5), .red)
         XCTAssertGreaterThan(canvas.codeHighlightRepaintCount, beforeRepaint)
         XCTAssertFalse(box.applySyntaxHighlight(tokens))
         let afterRepaint = canvas.codeHighlightRepaintCount
@@ -110,7 +109,7 @@ final class SyntaxHighlightTests: XCTestCase {
             RichTextSyntaxToken(range: NSRange(location: 0, length: 1), color: .red),
             RichTextSyntaxToken(range: NSRange(location: 2, length: 99), color: .red),
         ]))
-        XCTAssertNotEqual(PlatformColor.attribute(b2.layout.attributedString.attribute(.foregroundColor, at: 0, effectiveRange: nil)), .red)
+        XCTAssertNotEqual(PlatformColor.foreground(in: b2.layout.attributedString, at: 0), .red)
     }
 
     func test_paletteTokenFollowsEveryColorItReads() {
@@ -141,13 +140,13 @@ final class SyntaxHighlightTests: XCTestCase {
         dark.isDark = true
         dark.defaultForeground = .white
         canvas.editorAppearance = dark
-        XCTAssertEqual(PlatformColor.attribute((canvas.boxes[0] as! CodeBlockBox).layout.attributedString.attribute(.foregroundColor, at: 0, effectiveRange: nil)), .red)
+        XCTAssertEqual(PlatformColor.foreground(in: (canvas.boxes[0] as! CodeBlockBox).layout.attributedString, at: 0), .red)
         XCTAssertEqual(stub.requests.count, 1)
 
         settle()
         XCTAssertEqual(stub.requests.count, 2)
         stub.answerAll(with: [RichTextSyntaxToken(range: NSRange(location: 0, length: 3), color: .blue)])
-        XCTAssertEqual(PlatformColor.attribute((canvas.boxes[0] as! CodeBlockBox).layout.attributedString.attribute(.foregroundColor, at: 0, effectiveRange: nil)), .blue)
+        XCTAssertEqual(PlatformColor.foreground(in: (canvas.boxes[0] as! CodeBlockBox).layout.attributedString, at: 0), .blue)
 
         let stub2 = StubHighlighter()
         let c2 = makeCanvas([codeBlock("c", language: "brainfuck", "+++")], stub: stub2)

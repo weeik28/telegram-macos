@@ -152,9 +152,22 @@ final class PortableLanguageRecognitionTests: XCTestCase {
         check("uk", "Ми з John Smith зустрічаємося завтра біля Central Station")
         check("ja", "新しいiPhoneをAmazonで買いました")
         check("de", "Das Meeting mit dem Customer Support ist leider cancelled worden")
-        for text in ["https://example.com/the/weather/is/nice", "www.example.com/how-are-you", "someone@example.com", "@how_are_you", "#howareyou /start", "example.com", "h264 1080p mp4 x86"] {
+        for text in ["https://example.com/the/weather/is/nice", "www.example.com/how-are-you", "someone@example.com", "@how_are_you", "#howareyou /start", "example.com", "h264 1080p mp4 x86",
+                     "ＨＴＴＰＳ：／／ＥＸＡＭＰＬＥ／ＴＨＥ", "＠ＭｙＮａｍｅ", "＃ＮＥＷＳ", "／ＳＴＡＲＴ", "＄ＴＳＬＡ", "ＥＸＡＭＰＬＥ．ＣＯＭ",
+                     "https://🈁.ws/weather?lang=en#news", "example.org/👨🏽‍💻/nice?lang=en", "👨🏽‍💻#news", "🈁/start"] {
             XCTAssertEqual(recognition.hypotheses(for: text, maximum: 4), [:], text)
         }
+    }
+
+    func testEmojiDoNotBecomeLettersOrDigits() {
+        for emoji in ["🈁", "🉐㊗️㊙️🈚️", "ℹ️™️Ⓜ️", "1️⃣", "2\u{20E3}", "3\u{FE0F}", "👨🏽‍💻", "🇯🇵", "©®"] {
+            XCTAssertEqual(recognition.hypotheses(for: emoji, maximum: 4), [:], emoji)
+            XCTAssertEqual(WrittenWord.words(in: "one\(emoji)two").map(\.text), ["one", "two"], emoji)
+        }
+        for text in ["hello😊@name", "@telegram😊hello", "hello📧me@example.com", "hello😊example.org"] {
+            XCTAssertEqual(WrittenWord.words(in: text).map(\.text), ["hello"], text)
+        }
+        XCTAssertEqual(WrittenWord.words(in: "ココ🈁Привіт ⒽⓄⓂⒺ hello1️⃣ h264 1080p").map(\.text), ["ココ", "привіт", "home", "hello"])
     }
 
     func testShortOrUnclearTextIsNeverCertain() {

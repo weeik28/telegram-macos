@@ -105,6 +105,10 @@ extension DocumentCanvasSession {
 }
 
 extension PlatformColor {
+    static func foreground(in text: NSAttributedString, at index: Int) -> PlatformColor? {
+        attribute(text.attribute(.foregroundColor, at: index, effectiveRange: nil))
+    }
+
     static let purple = PlatformColor(NSColor.purple)
     static let red = PlatformColor(NSColor.red)
     static let blue = PlatformColor(NSColor.blue)

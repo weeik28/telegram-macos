@@ -11,24 +11,38 @@ public struct PlatformPixels: Equatable {
 
 private extension PlatformPixels {
     func averaged(from source: (width: Int, height: Int), to target: (width: Int, height: Int)) -> PlatformPixels {
-        let bytes = [UInt8](premultipliedRGBA)
-        var result = [UInt8]()
-        result.reserveCapacity(target.width * target.height * 4)
+        if source == target && premultipliedRGBA.startIndex == 0 { return self }
         func span(_ index: Int, _ count: Int, _ length: Int) -> Range<Int> {
             let start = index * length / count
             return start ..< max(start + 1, (index + 1) * length / count)
         }
-        for y in 0 ..< target.height {
-            let rows = span(y, target.height, source.height)
-            for x in 0 ..< target.width {
-                let columns = span(x, target.width, source.width)
-                for channel in 0 ..< 4 {
-                    let sum = rows.reduce(0) { sum, row in columns.reduce(sum) { $0 + Int(bytes[(row * source.width + $1) * 4 + channel]) } }
-                    result.append(UInt8(sum / (rows.count * columns.count)))
+        func sample(_ byte: (Int) -> UInt8) -> PlatformPixels {
+            var result = [UInt8]()
+            result.reserveCapacity(target.width * target.height * 4)
+            for y in 0 ..< target.height {
+                let rows = span(y, target.height, source.height)
+                for x in 0 ..< target.width {
+                    let columns = span(x, target.width, source.width)
+                    var sum = SIMD4<Int>.zero
+                    for row in rows {
+                        for column in columns {
+                            let offset = (row * source.width + column) * 4
+                            sum &+= SIMD4(Int(byte(offset)), Int(byte(offset + 1)), Int(byte(offset + 2)), Int(byte(offset + 3)))
+                        }
+                    }
+                    for channel in 0 ..< 4 { result.append(UInt8(sum[channel] / (rows.count * columns.count))) }
                 }
             }
+            return PlatformPixels(premultipliedRGBA: Data(result), colorSpace: colorSpace)
         }
-        return PlatformPixels(premultipliedRGBA: Data(result), colorSpace: colorSpace)
+        #if compiler(>=6.2)
+        if #available(macOS 10.14.4, *) {
+            let bytes = premultipliedRGBA.span
+            return sample { bytes[$0] }
+        }
+        #endif
+        let bytes = [UInt8](premultipliedRGBA)
+        return sample { bytes[$0] }
     }
 }
 

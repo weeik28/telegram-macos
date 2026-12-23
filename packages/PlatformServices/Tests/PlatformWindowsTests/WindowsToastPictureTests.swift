@@ -22,11 +22,15 @@ final class WindowsToastPictureTests: XCTestCase {
     }
 
     func testALargePictureIsScaledDown() throws {
-        let image = picture(width: 300, height: 200, pixels: Array(repeating: [UInt8(40), 80, 120, 255], count: 60_000).flatMap { $0 })
+        var bytes = Data(repeating: 0, count: 1 + 193 * 129 * 4)
+        bytes.replaceSubrange((bytes.endIndex - 4)..., with: [90, 180, 45, 225])
+        let pixels = PlatformPixels(premultipliedRGBA: bytes.dropFirst(), colorSpace: .displayP3)
+        let image = try XCTUnwrap(PlatformImage(width: 193, height: 129, pixels: pixels))
         XCTAssertTrue(post("m1", image))
         let png = try XCTUnwrap(PNG(Data(contentsOf: try XCTUnwrap(files().first))))
         XCTAssertEqual([png.width, png.height], [96, 64])
-        XCTAssertEqual(Set(png.pixels), [40, 80, 120, 255])
+        XCTAssertTrue(png.pixels.dropLast(4).allSatisfy { $0 == 0 })
+        XCTAssertEqual(png.pixels.suffix(4), [102, 204, 51, 25])
     }
 
     func testAFileLivesAsLongAsItsToast() throws {
