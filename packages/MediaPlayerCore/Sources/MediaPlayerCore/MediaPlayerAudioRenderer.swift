@@ -40,7 +40,7 @@ private final class AudioPlayerRendererBufferContext {
     func waitForSamples(rate: Double) {
         state = .playing(rate: rate, didSetRate: false)
         guard !reachedAudioEnd, let master = CMTimebaseGetMaster(timebase) else { return }
-        let end = CMTime(value: bufferMaxChannelSampleIndex, timescale: 44100)
+        let end = CMTime(value: bufferMaxChannelSampleIndex, timescale: Int32(MediaPlaybackPCM.sampleRate))
         CMTimebaseSetRateAndAnchorTime(timebase, rate: 0, anchorTime: end, immediateMasterTime: CMSyncGetTime(master))
     }
 }
@@ -103,20 +103,19 @@ private func rendererInputProcPlayer(refCon: UnsafeMutableRawPointer, ioActionFl
             switch context.state {
             case let .playing(rate, didSetRate):
                 if context.buffer.availableBytes != 0 {
-                    let sampleIndex = context.bufferMaxChannelSampleIndex - Int64(context.buffer.availableBytes / (2 *
-                        2))
+                    let sampleIndex = context.bufferMaxChannelSampleIndex - Int64(context.buffer.availableBytes / MediaPlaybackPCM.bytesPerFrame)
                     
                     if !didSetRate {
                         context.state = .playing(rate: rate, didSetRate: true)
                         let masterClock: CMClockOrTimebase = CMTimebaseGetMaster(context.timebase)!
-                        CMTimebaseSetRateAndAnchorTime(context.timebase, rate: rate, anchorTime: CMTimeMake(value: sampleIndex, timescale: 44100), immediateMasterTime: CMSyncGetTime(masterClock))
+                        CMTimebaseSetRateAndAnchorTime(context.timebase, rate: rate, anchorTime: CMTimeMake(value: sampleIndex, timescale: Int32(MediaPlaybackPCM.sampleRate)), immediateMasterTime: CMSyncGetTime(masterClock))
                         updatedRate = context.updatedRate
                     } else {
                         context.renderTimestampTick += 1
                         if context.renderTimestampTick % 1000 == 0 {
-                            let delta = (Double(sampleIndex) / 44100.0) - CMTimeGetSeconds(CMTimebaseGetTime(context.timebase))
+                            let delta = (Double(sampleIndex) / Double(MediaPlaybackPCM.sampleRate)) - CMTimeGetSeconds(CMTimebaseGetTime(context.timebase))
                             if delta > 0.01 {
-                                CMTimebaseSetTime(context.timebase, time: CMTimeMake(value: sampleIndex, timescale: 44100))
+                                CMTimebaseSetTime(context.timebase, time: CMTimeMake(value: sampleIndex, timescale: Int32(MediaPlaybackPCM.sampleRate)))
                                 updatedRate = context.updatedRate
                             }
                         }
@@ -200,12 +199,9 @@ private final class RequestingFramesContext {
 }
 
 private final class AudioPlayerRendererContext {
-    let audioStreamDescription: AudioStreamBasicDescription
     let audioFeatureTap: (any MediaPlayerAudioTap)?
     private var primedAudioFeaturesActivation = -1
     private var restartAudioFeatures = true
-    let bufferSizeInSeconds: Int = 5
-    let lowWaterSizeInSeconds: Int = 2
     
     let updatedRate: () -> Void
     
@@ -229,23 +225,18 @@ private final class AudioPlayerRendererContext {
         assert(audioPlayerRendererQueue.isCurrent())
         
         self.baseRate = baseRate
-        
         self.updatedRate = updatedRate
         self.volume = volume
-        
         self.audioFeatureTap = audioFeatureTap
-        self.audioStreamDescription = audioRendererNativeStreamDescription()
-        
-        let bufferSize = Int(self.audioStreamDescription.mSampleRate) * self.bufferSizeInSeconds * Int(self.audioStreamDescription.mBytesPerFrame)
-        let lowWaterSize = Int(self.audioStreamDescription.mSampleRate) * self.lowWaterSizeInSeconds * Int(self.audioStreamDescription.mBytesPerFrame)
-        
+
+        let bytesPerSecond = MediaPlaybackPCM.sampleRate * MediaPlaybackPCM.bytesPerFrame
+        let bufferSize = 5 * bytesPerSecond
+        let lowWaterSize = 2 * bytesPerSecond
         var notifyLowWater: () -> Void = { }
         
         self.bufferContext = Atomic(value: AudioPlayerRendererBufferContext(timebase: controlTimebase, buffer: RingByteBuffer(size: bufferSize), lowWaterSize: lowWaterSize, notifyLowWater: {
             notifyLowWater()
-        }, updatedRate: {
-            updatedRate()
-        }))
+        }, updatedRate: updatedRate))
         self.bufferContextId = registerPlayerRendererBufferContext(self.bufferContext)
         
         notifyLowWater = { [weak self] in
@@ -476,7 +467,7 @@ private final class AudioPlayerRendererContext {
                 return
             }
             
-            var outputAudioFormat = audioRendererNativeStreamDescription()
+            var outputAudioFormat = MediaPlaybackPCM.streamDescription
             
             AudioUnitSetProperty(converterAudioUnit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &outputAudioFormat, UInt32(MemoryLayout<AudioStreamBasicDescription>.size))
             
@@ -615,7 +606,7 @@ private final class AudioPlayerRendererContext {
             (context.buffer.tailSpan(), context.bufferMaxChannelSampleIndex, context.overflowData)
         }
         if let bytes = span.bytes, span.count > 0 {
-            tap.feedAudioTap(Data(bytes: bytes, count: span.count), sampleIndex: end - Int64(span.count / 4), restart: true)
+            tap.feedAudioTap(Data(bytes: bytes, count: span.count), sampleIndex: end - Int64(span.count / MediaPlaybackPCM.bytesPerFrame), restart: true)
             restartAudioFeatures = false
         }
         if !overflow.isEmpty {
@@ -647,7 +638,7 @@ private final class AudioPlayerRendererContext {
             let overflow = self.bufferContext.with { context -> (Data, Int64)? in
                 let takeLength = min(context.overflowData.count, bytesToRequest)
                 guard takeLength > 0 else { return nil }
-                let start = context.overflowDataMaxChannelSampleIndex - Int64(context.overflowData.count / 4)
+                let start = context.overflowDataMaxChannelSampleIndex - Int64(context.overflowData.count / MediaPlaybackPCM.bytesPerFrame)
                 if takeLength == context.overflowData.count {
                     let data = context.overflowData
                     context.overflowData = Data()
@@ -682,7 +673,7 @@ private final class AudioPlayerRendererContext {
                                 if pts.value == Int64.min {
                                     bufferSampleIndex = self.bufferContext.with { $0.bufferMaxChannelSampleIndex }
                                 } else {
-                                    bufferSampleIndex = CMTimeConvertScale(pts, timescale: 44100, method: .roundAwayFromZero).value
+                                    bufferSampleIndex = CMTimeConvertScale(pts, timescale: Int32(MediaPlaybackPCM.sampleRate), method: .roundAwayFromZero).value
                                 }
                                 
                                 self.primeAudioFeatures()
@@ -695,7 +686,7 @@ private final class AudioPlayerRendererContext {
                                     if takeLength < dataLength {
                                         let tail = malloc(dataLength - takeLength)!
                                         CMBlockBufferCopyDataBytes(dataBuffer, atOffset: takeLength, dataLength: dataLength - takeLength, destination: tail)
-                                        tap.feedAudioTap(Data(bytesNoCopy: tail, count: dataLength - takeLength, deallocator: .free), sampleIndex: bufferSampleIndex + Int64(takeLength / 4), restart: false)
+                                        tap.feedAudioTap(Data(bytesNoCopy: tail, count: dataLength - takeLength, deallocator: .free), sampleIndex: bufferSampleIndex + Int64(takeLength / MediaPlaybackPCM.bytesPerFrame), restart: false)
                                     }
                                 }
                                 self.enqueueSamples(samples, sampleIndex: bufferSampleIndex)
@@ -703,7 +694,7 @@ private final class AudioPlayerRendererContext {
                                 if takeLength < dataLength {
                                     self.bufferContext.with { context in
                                         let copyOffset = context.overflowData.count
-                                        context.overflowDataMaxChannelSampleIndex = bufferSampleIndex + Int64(dataLength / 4)
+                                        context.overflowDataMaxChannelSampleIndex = bufferSampleIndex + Int64(dataLength / MediaPlaybackPCM.bytesPerFrame)
                                         context.overflowData.count += dataLength - takeLength
                                         context.overflowData.withUnsafeMutableBytes { (bytes: UnsafeMutablePointer<UInt8>) -> Void in
                                             CMBlockBufferCopyDataBytes(dataBuffer, atOffset: takeLength, dataLength: dataLength - takeLength, destination: bytes.advanced(by: copyOffset))
@@ -748,7 +739,7 @@ private final class AudioPlayerRendererContext {
             let bytesToCopy = min(context.buffer.size - context.buffer.availableBytes, data.count)
             data.withUnsafeBytes { (bytes: UnsafePointer<UInt8>) -> Void in
                 let _ = context.buffer.enqueue(UnsafeRawPointer(bytes), count: bytesToCopy)
-                context.bufferMaxChannelSampleIndex = sampleIndex + Int64(data.count / (2 * 2))
+                context.bufferMaxChannelSampleIndex = sampleIndex + Int64(data.count / MediaPlaybackPCM.bytesPerFrame)
             }
         }
     }
@@ -773,17 +764,21 @@ private final class AudioPlayerRendererContext {
     }
 }
 
-private func audioRendererNativeStreamDescription() -> AudioStreamBasicDescription {
-    var canonicalBasicStreamDescription = AudioStreamBasicDescription()
-    canonicalBasicStreamDescription.mSampleRate = 44100.00
-    canonicalBasicStreamDescription.mFormatID = kAudioFormatLinearPCM
-    canonicalBasicStreamDescription.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagsNativeEndian | kAudioFormatFlagIsPacked
-    canonicalBasicStreamDescription.mFramesPerPacket = 1
-    canonicalBasicStreamDescription.mChannelsPerFrame = 2
-    canonicalBasicStreamDescription.mBytesPerFrame = 2 * 2
-    canonicalBasicStreamDescription.mBitsPerChannel = 8 * 2
-    canonicalBasicStreamDescription.mBytesPerPacket = 2 * 2
-    return canonicalBasicStreamDescription
+extension MediaPlaybackPCM {
+    static var streamDescription: AudioStreamBasicDescription {
+        let bytes = UInt32(bytesPerFrame)
+        return AudioStreamBasicDescription(mSampleRate: Double(sampleRate), mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagsNativeEndian | kAudioFormatFlagIsPacked,
+            mBytesPerPacket: bytes, mFramesPerPacket: 1, mBytesPerFrame: bytes,
+            mChannelsPerFrame: UInt32(channels), mBitsPerChannel: UInt32(Int16.bitWidth), mReserved: 0)
+    }
+
+    static func makeFormatDescription() -> CMAudioFormatDescription? {
+        var description = streamDescription
+        var format: CMAudioFormatDescription?
+        guard CMAudioFormatDescriptionCreate(allocator: nil, asbd: &description, layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &format) == noErr else { return nil }
+        return format
+    }
 }
 
 public struct AudioAddress {

@@ -178,18 +178,20 @@ final class MediaPlayerAudioRendererTests: XCTestCase {
         return try XCTUnwrap(isolatedMediaAudioTrackFrame(.init(data: data, sampleCount: 441, sampleRate: 44100, channels: 2, pts: time, duration: CMTime(value: 1, timescale: 100)), reset: true))
     }
 
+    private func requestPackets(_ packets: [MediaTrackFrame], from renderer: MediaPlayerAudioRenderer, on queue: DispatchQueue, drained: XCTestExpectation? = nil) {
+        var iterator = packets.makeIterator()
+        renderer.beginRequestingFrames(queue: queue) {
+            if let packet = iterator.next() { return .frame(packet) }
+            drained?.fulfill()
+            return .finished
+        }
+    }
+
     private func prefill(_ renderer: MediaPlayerAudioRenderer) throws {
         let packets = try (0 ..< 150).map { try packet(at: CMTime(value: Int64(700 + $0), timescale: 100)) }
         let drained = expectation(description: "All packets buffered")
-        var iterator = packets.makeIterator()
         renderer.setRate(0)
-        renderer.beginRequestingFrames(queue: DispatchQueue(label: "audio.prefill")) {
-            guard let packet = iterator.next() else {
-                drained.fulfill()
-                return .finished
-            }
-            return .frame(packet)
-        }
+        requestPackets(packets, from: renderer, on: DispatchQueue(label: "audio.prefill"), drained: drained)
         wait(for: [drained], timeout: 4)
     }
 
@@ -349,13 +351,7 @@ final class MediaPlayerAudioRendererTests: XCTestCase {
         XCTAssertTrue(outputRunning(renderer))
         XCTAssertEqual(CMTimebaseGetRate(renderer.audioTimebase), 0)
         XCTAssertEqual(CMTimebaseGetTime(renderer.audioTimebase), target)
-        let first = try packet(at: target)
-        var pending = true
-        renderer.beginRequestingFrames(queue: DispatchQueue(label: "audio.open")) {
-            guard pending else { return .finished }
-            pending = false
-            return .frame(first)
-        }
+        requestPackets([try packet(at: target)], from: renderer, on: DispatchQueue(label: "audio.open"))
         XCTAssertEqual(anchored.wait(timeout: .now() + 3), .success)
         output.start()
         XCTAssertTrue(outputRunning(renderer))
@@ -386,16 +382,8 @@ final class MediaPlayerAudioRendererTests: XCTestCase {
         let queue = DispatchQueue(label: "audio.tail")
         let drained = expectation(description: "Reached audio end")
         let last = try packet(at: CMTime(value: 7, timescale: 1))
-        var pending = true
         renderer.setRate(0)
-        renderer.beginRequestingFrames(queue: queue) {
-            guard pending else {
-                drained.fulfill()
-                return .finished
-            }
-            pending = false
-            return .frame(last)
-        }
+        requestPackets([last], from: renderer, on: queue, drained: drained)
         wait(for: [drained], timeout: 3)
         queue.sync {}
         renderer.setRate(1)
@@ -445,22 +433,9 @@ final class MediaPlayerAudioRendererTests: XCTestCase {
         renderer.setRate(0)
         renderer.setBaseRate(1.5)
         renderer.setBaseRate(2)
-        var iterator = packets.makeIterator()
-        renderer.beginRequestingFrames(queue: DispatchQueue(label: "audio.rate")) {
-            guard let packet = iterator.next() else {
-                return .finished
-            }
-            return .frame(packet)
-        }
+        requestPackets(packets, from: renderer, on: DispatchQueue(label: "audio.rate"))
         renderer.setRate(2)
-        let started = expectation(description: "Checked audio output")
-        var running = false
-        renderer.isOutputRunning {
-            running = $0
-            started.fulfill()
-        }
-        wait(for: [started], timeout: 4)
-        try XCTSkipUnless(running, "Audio output is unavailable")
+        try XCTSkipUnless(outputRunning(renderer), "Audio output is unavailable")
         XCTAssertEqual(anchored.wait(timeout: .now() + 3), .success)
         XCTAssertEqual(CMTimebaseGetRate(renderer.audioTimebase), 2)
         for _ in 0 ..< 440 {

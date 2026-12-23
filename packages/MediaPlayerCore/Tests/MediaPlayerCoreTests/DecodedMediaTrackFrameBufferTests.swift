@@ -77,10 +77,10 @@ final class DecodedMediaTrackFrameBufferTests: XCTestCase {
     }
 
     func testDecodedAudioSharesOnlyTheFormatAcrossPackets() throws {
-        func packet(_ count: Int, start: Int64, rate: Int = 44100, channels: Int = 2) -> MediaTrackFrame? {
+        func packet(_ count: Int, start: Int64, rate: Int = 44100, channels: Int = 2, bytes: Int? = nil) -> MediaTrackFrame? {
             let time = CMTime(value: start, timescale: Int32(rate))
             let duration = CMTime(value: Int64(count), timescale: Int32(rate))
-            let data = Data(repeating: start == 0 ? 0 : 1, count: count * channels * 2)
+            let data = Data(repeating: start == 0 ? 0 : 1, count: bytes ?? count * channels * 2)
             return isolatedMediaAudioTrackFrame(.init(data: data, sampleCount: count, sampleRate: rate, channels: channels, pts: time, duration: duration), reset: start == 0)
         }
 
@@ -101,6 +101,9 @@ final class DecodedMediaTrackFrameBufferTests: XCTestCase {
         XCTAssertTrue(format === CMSampleBufferGetFormatDescription(second.sampleBuffer))
         XCTAssertNil(packet(441, start: 0, rate: 48000))
         XCTAssertNil(packet(441, start: 0, channels: 1))
+        for (count, bytes) in [(1, 3), (1, 5), (1, 8), (2, 4)] {
+            XCTAssertNil(packet(count, start: 0, bytes: bytes), "\(count) samples, \(bytes) bytes")
+        }
     }
 
     func testBufferingThresholdFollowsTheFirstRemainingFrame() throws {
